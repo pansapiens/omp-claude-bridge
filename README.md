@@ -235,7 +235,7 @@ Config is read from `~/.omp/agent/claude-bridge.json` (global) and the project O
 | `appendSystemPrompt` | `true` | Append OMP's AGENTS.md and skills. |
 | `settingSources` | — | Claude Code filesystem settings to load; only applied when `appendSystemPrompt: false`. |
 | `strictMcpConfig` | `true` | Block MCP servers from `~/.claude.json` / `.mcp.json`. Cloud MCP is always blocked. |
-| `pathToClaudeCodeExecutable` | — | Path to the `claude` binary, if the bundled one can't run on your OS/filesystem — also required for model ids newer than the bundled CLI supports (e.g. `claude-opus-5-5` needs Claude Code ≥2.1.280, `claude-fable-5-1` ≥2.1.251). |
+| `pathToClaudeCodeExecutable` | — | Path to the `claude` binary, if the bundled one can't run on your OS/filesystem. |
 
 ## How it works
 

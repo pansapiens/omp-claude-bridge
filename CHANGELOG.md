@@ -34,10 +34,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Opus models with native `xhigh` no longer run at `max` when `xhigh` is selected.
 - Haiku 4.5 and Opus 4.7 use their only available window even when the
   configured default prefers the other window.
-
-- `claude-opus-5-5` needs a Claude Code ≥2.1.280 binary and `claude-fable-5-1` ≥2.1.251.
-  The CLI bundled with `@anthropic-ai/claude-agent-sdk@0.2.141` is 2.1.141, so set
-  `provider.pathToClaudeCodeExecutable` to a newer `claude` binary for those ids.
+- `claude-opus-5-5` and `claude-fable-5-1` work with the bundled Claude Code.
+  `@anthropic-ai/claude-agent-sdk` is now 0.3.358 (Claude Code 2.1.358).
 
 ## [0.8.1] - 2026-07-07
 
