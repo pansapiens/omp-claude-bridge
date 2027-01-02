@@ -33,6 +33,7 @@ Authentication and billing run through Claude Code and your Anthropic subscripti
 - [Features](#features)
 - [Install](#install)
 - [Quickstart](#quickstart)
+- [ccs accounts](#ccs-accounts)
 - [Context window controls](#context-window-controls)
 - [Models](#models)
 - [AskClaude tool](#askclaude-tool)
@@ -79,17 +80,32 @@ omp plugin link ./omp-claude-bridge
 ## Quickstart
 
 1. Install the plugin (above).
-2. In OMP, run `/model` and choose a `claude-bridge/*` model — for example `claude-bridge/claude-sonnet-5`.
+2. In OMP, run `/model` and choose a `claude-code-bridge/*` model — for example `claude-code-bridge/claude-sonnet-5`.
 3. Work as usual. Tool calls run through OMP's TUI; Claude Code handles the model turn.
 
 To delegate from another provider instead, just ask: *"Ask Claude to review this plan and poke holes in it."*
+
+## ccs accounts
+
+If [`ccs`](https://github.com/kaitranntt/ccs) account profiles exist (`~/.ccs/instances/`, or under `CCS_DIR` / `CCS_HOME`), every model is listed once per account as `claude-code-bridge/<profile>/<model>`, with the `ccs` default account first:
+
+- `claude-code-bridge/work/claude-sonnet-5-6`
+- `claude-code-bridge/personal/claude-sonnet-5-6`
+
+Each request runs with that account's `CLAUDE_CONFIG_DIR`, and ambient `ANTHROPIC_*`, `CLAUDE_CODE_USE_*` and `CLAUDE_CODE_OAUTH_TOKEN` variables are removed so they cannot override it. Log accounts in through `ccs`; restart OMP after adding or removing one.
+
+Switching accounts mid-conversation sends the conversation so far to the new account.
+
+AskClaude uses the `ccs` default account unless the model is prefixed, e.g. `work/opus`.
+
+Without `ccs`, ids have no profile part (`claude-code-bridge/<model>`) and Claude Code's usual login is used. The ids in the rest of this document use that form.
 
 ## Context window controls
 
 Claude Code serves different context windows depending on the exact model id it receives (e.g. bare `claude-fable-5` serves 200K, while `claude-fable-5[1m]` serves 1M). `omp-claude-bridge` exposes both as **separate entries in the `/model` picker**, so you choose the window on demand:
 
-- `claude-bridge/claude-opus-4-8` → **Opus 4.8 (1M)**
-- `claude-bridge/claude-opus-4-8-200k` → **Opus 4.8 (200K)**
+- `claude-code-bridge/claude-opus-4-8` → **Opus 4.8 (1M)**
+- `claude-code-bridge/claude-opus-4-8-200k` → **Opus 4.8 (200K)**
 
 Switching window is just picking the other entry — no config edit, no reload. Every model appears once per window it supports, the `(1M)` / `(200K)` label is always shown, and each entry reports its true window so OMP's status bar and auto-compaction threshold stay accurate.
 
@@ -111,12 +127,13 @@ The **unsuffixed** id (e.g. `claude-opus-4-8`) maps to a default window; the oth
 | `"1m"` | 1M where the model has a 1M runtime, else its only window. |
 | `"200k"` | 200K where the model has a 200K runtime, else its only window. |
 
-Both windows stay in the picker regardless of this setting (wherever a runtime exists); it only changes which one is the plain, unsuffixed id. So `modelRoles` / `enabledModels` that reference `claude-bridge/claude-opus-4-8` keep working and follow the default.
+Both windows stay in the picker regardless of this setting (wherever a runtime exists); it only changes which one is the plain, unsuffixed id. So `modelRoles` / `enabledModels` that reference `claude-code-bridge/claude-opus-4-8` keep working and follow the default.
 
 ### Windows offered per model
 
 | Model | 200K entry | 1M entry | `auto` default |
 | ----- | :--------: | :------: | :------------: |
+| `claude-opus-5-6` | — | ✓ | 1M |
 | `claude-opus-5-5` | ✓ | ✓ | 1M |
 | `claude-opus-5` | ✓ | ✓ | 1M |
 | `claude-opus-4-8` | ✓ | ✓ | 1M |
@@ -124,6 +141,7 @@ Both windows stay in the picker regardless of this setting (wherever a runtime e
 | `claude-opus-4-6` | ✓ | ✓ | 200K¹ |
 | `claude-fable-5-1` | ✓ | ✓ | 200K |
 | `claude-fable-5` | ✓ | ✓ | 200K |
+| `claude-sonnet-5-6` | — | ✓ | 1M |
 | `claude-sonnet-5-5` | ✓ | ✓ | 1M |
 | `claude-sonnet-5` | ✓ | ✓ | 1M |
 | `claude-sonnet-4-6` | ✓ | ✓ | 200K² |
@@ -145,28 +163,30 @@ Pick any of these from `/model` — each entry shows a `(1M)` or `(200K)` label.
 
 | Picker id (auto) | Window |
 | --------- | ------ |
-| `claude-bridge/claude-opus-5-5` | 1M |
-| `claude-bridge/claude-opus-5-5-200k` | 200K |
-| `claude-bridge/claude-opus-5` | 1M |
-| `claude-bridge/claude-opus-5-200k` | 200K |
-| `claude-bridge/claude-fable-5-1` | 200K |
-| `claude-bridge/claude-fable-5-1-1m` | 1M |
-| `claude-bridge/claude-fable-5` | 200K |
-| `claude-bridge/claude-fable-5-1m` | 1M |
-| `claude-bridge/claude-opus-4-8` | 1M |
-| `claude-bridge/claude-opus-4-8-200k` | 200K |
-| `claude-bridge/claude-opus-4-7` | 1M |
-| `claude-bridge/claude-opus-4-6` | 200K (1M on Max / Extra Usage) |
-| `claude-bridge/claude-opus-4-6-1m` | 1M |
-| `claude-bridge/claude-sonnet-5-5` | 1M |
-| `claude-bridge/claude-sonnet-5-5-200k` | 200K |
-| `claude-bridge/claude-sonnet-5` | 1M (supports `xhigh`) |
-| `claude-bridge/claude-sonnet-5-200k` | 200K |
-| `claude-bridge/claude-sonnet-4-6` | 200K (supports `xhigh`) |
-| `claude-bridge/claude-sonnet-4-6-1m` | 1M |
-| `claude-bridge/claude-haiku-5-5` | 200K |
-| `claude-bridge/claude-haiku-5-5-1m` | 1M |
-| `claude-bridge/claude-haiku-4-5` | 200K (cheapest) |
+| `claude-code-bridge/claude-opus-5-6` | 1M |
+| `claude-code-bridge/claude-opus-5-5` | 1M |
+| `claude-code-bridge/claude-opus-5-5-200k` | 200K |
+| `claude-code-bridge/claude-opus-5` | 1M |
+| `claude-code-bridge/claude-opus-5-200k` | 200K |
+| `claude-code-bridge/claude-fable-5-1` | 200K |
+| `claude-code-bridge/claude-fable-5-1-1m` | 1M |
+| `claude-code-bridge/claude-fable-5` | 200K |
+| `claude-code-bridge/claude-fable-5-1m` | 1M |
+| `claude-code-bridge/claude-opus-4-8` | 1M |
+| `claude-code-bridge/claude-opus-4-8-200k` | 200K |
+| `claude-code-bridge/claude-opus-4-7` | 1M |
+| `claude-code-bridge/claude-opus-4-6` | 200K (1M on Max / Extra Usage) |
+| `claude-code-bridge/claude-opus-4-6-1m` | 1M |
+| `claude-code-bridge/claude-sonnet-5-6` | 1M |
+| `claude-code-bridge/claude-sonnet-5-5` | 1M |
+| `claude-code-bridge/claude-sonnet-5-5-200k` | 200K |
+| `claude-code-bridge/claude-sonnet-5` | 1M (supports `xhigh`) |
+| `claude-code-bridge/claude-sonnet-5-200k` | 200K |
+| `claude-code-bridge/claude-sonnet-4-6` | 200K (supports `xhigh`) |
+| `claude-code-bridge/claude-sonnet-4-6-1m` | 1M |
+| `claude-code-bridge/claude-haiku-5-5` | 200K |
+| `claude-code-bridge/claude-haiku-5-5-1m` | 1M |
+| `claude-code-bridge/claude-haiku-4-5` | 200K (cheapest) |
 
 Bash commands issued by Claude Code get a 120-second default timeout (matching Claude Code's default), since OMP's bash has no timeout by default.
 

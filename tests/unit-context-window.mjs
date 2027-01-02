@@ -34,6 +34,16 @@ test("Sonnet 4.6 retains the bridge's xhigh effort on both windows", () => {
 	assert.deepEqual(catalogModel.thinking.efforts, ["low", "medium", "high"]);
 });
 
+test("5.6 models register at 1M even when the OMP catalog predates them", () => {
+	const thinking = { mode: "anthropic-adaptive", efforts: ["low", "medium", "high", "xhigh", "max"] };
+	const catalog = ["claude-opus-5-5", "claude-sonnet-5-5"].map(id => ({ id, name: id, thinking }));
+	const models = buildVariantModels(buildModels(catalog), settings("200k"));
+	assert.deepEqual(models.filter(m => m.id.includes("5-6")).map(m => [m.id, m.name, m.contextWindow, claudeCodeModelId(m, settings("200k")), claudeCodeEffort(m.thinking, "xhigh")]), [
+		["claude-opus-5-6", "Claude Opus 5.6 (1M)", 1_000_000, "claude-opus-5-6", "xhigh"],
+		["claude-sonnet-5-6", "Claude Sonnet 5.6 (1M)", 1_000_000, "claude-sonnet-5-6", "xhigh"],
+	]);
+});
+
 test("native Opus xhigh is distinct from max; Sonnet uses its override", () => {
 	const thinking = { mode: "anthropic-adaptive", efforts: ["low", "medium", "high", "xhigh", "max"] };
 	const models = buildModels(["claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5"].map(id => ({ id, thinking })));

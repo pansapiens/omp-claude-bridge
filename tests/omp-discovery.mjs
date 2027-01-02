@@ -21,12 +21,12 @@ test("OMP discovers the bridge without locally installed OMP peers", (t) => {
 		symlinkSync(join(root, "node_modules", name), dest, "junction");
 	}
 
-	const output = execFileSync("omp", ["models", "claude-bridge", "--json", "--no-extensions", "-e", pkg.omp.extensions[0]], {
+	const output = execFileSync("omp", ["models", "claude-code-bridge", "--json", "--no-extensions", "-e", pkg.omp.extensions[0]], {
 		cwd: home,
 		env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH },
 		encoding: "utf8",
 		timeout: 30_000,
 	});
 	const { models } = JSON.parse(output);
-	assert.ok(models.some(({ selector }) => selector.startsWith("claude-bridge/claude-sonnet-")), "Missing Sonnet in the OMP model picker");
+	assert.ok(models.some(({ selector }) => /^claude-code-bridge\/(?:[^/]+\/)?claude-sonnet-/.test(selector)), "Missing Sonnet in the OMP model picker");
 });

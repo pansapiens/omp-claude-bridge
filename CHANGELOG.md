@@ -6,7 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+- The provider is now `claude-code-bridge` (was `claude-bridge`). Update saved
+  model selectors. The config file is still `claude-bridge.json`.
+
 ### Added
+- `ccs` account profiles: models are listed as `<profile>/<model>` and run
+  under that account.
+- `claude-opus-5-6` and `claude-sonnet-5-6`, served at 1M context. The `opus`
+  and `sonnet` short names now resolve to them.
 - Latest Claude Code models: `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`,
   `claude-haiku-5-5`, and `claude-fable-5-1`, each registered per context window it
   serves. `opus` / `sonnet` / `haiku` / `fable` short names now resolve to the newest

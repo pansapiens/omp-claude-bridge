@@ -10,6 +10,7 @@ import { appendFileSync, mkdirSync, realpathSync, statSync } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
 import { PROVIDER_ID, promptContent, convertPiMessages } from "./convert.js";
+import { claudeEnv, loadCcs, splitProfile } from "./ccs.js";
 import { buildVariantModels, buildModels, claudeCodeEffort, claudeCodeModelId, type ContextWindowMode, type LongContextSettings, resolveModel as _resolveModel } from "./models.js";
 import { MCP_SERVER_NAME, MCP_TOOL_PREFIX, extractSkillsBlock } from "./skills.js";
 import { verifyWrittenSession as _verifyWrittenSession } from "./session-verify.js";
@@ -273,13 +274,14 @@ async function runIsolatedSummary(
 		const cwd = options?.cwd ?? process.cwd();
 		const claudeExecutable = loadConfig(cwd).provider?.pathToClaudeCodeExecutable;
 		const cliModel = claudeCodeModelId(model, longContextSettings);
+		const childEnv = claudeEnv(splitProfile(model.id).profile);
 		debug(`compact summary: spawn model=${cliModel} registeredModel=${model.id} promptLen=${promptText.length}`);
 
 		sdkQuery = query({
 			prompt: promptText,
 			options: {
 				cwd,
-				env: { ...process.env, DISABLE_AUTO_COMPACT: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+				env: { ...childEnv, DISABLE_AUTO_COMPACT: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
 				tools: [],
 				strictMcpConfig: true,
 				settingSources: [] as SettingSource[],
@@ -385,18 +387,19 @@ function verifyWrittenSession(
 	expectedSessionId: string,
 	expectedRecordCount: number,
 	cwd: string,
+	claudeDir: string | undefined,
 ): void {
 	const warnings = _verifyWrittenSession(jsonlPath, expectedSessionId, expectedRecordCount);
 	for (const msg of warnings) {
 		debug(`WARNING session verify: ${msg}`);
 		piUI?.notify(
 			`Session file issue: ${msg}\n` +
-			`cwd=${cwd} realpath=${safeRealpath(cwd)} CLAUDE_CONFIG_DIR=${process.env.CLAUDE_CONFIG_DIR ?? "(unset)"}\n` +
+			`cwd=${cwd} realpath=${safeRealpath(cwd)} CLAUDE_CONFIG_DIR=${claudeDir ?? "(unset)"}\n` +
 			`Please copy and paste this message into a new issue at https://github.com/elidickinson/pi-claude-bridge/issues/new` +
 			(DEBUG ? ` and attach ${DEBUG_LOG_PATH}` : ` (rerun with CLAUDE_BRIDGE_DEBUG=1 to capture a debug log)`),
 			"warning",
 		);
-		diagDump("session_verify_fail", { msg, jsonlPath, cwd, realpath: safeRealpath(cwd), claudeConfigDir: process.env.CLAUDE_CONFIG_DIR ?? null });
+		diagDump("session_verify_fail", { msg, jsonlPath, cwd, realpath: safeRealpath(cwd), claudeConfigDir: claudeDir ?? null });
 	}
 }
 
@@ -407,7 +410,7 @@ function safeRealpath(p: string): string {
 // Diagnostic snapshot of where a session file was just written. Catches the
 // class of bugs where pi writes to ~/.claude/projects/<X> but CC SDK reads
 // from ~/.claude/projects/<Y> (symlinks, CLAUDE_CONFIG_DIR, hash mismatch).
-function debugSessionPaths(label: string, cwd: string, jsonlPath: string): void {
+function debugSessionPaths(label: string, cwd: string, jsonlPath: string, claudeDir: string | undefined): void {
 	const realCwd = safeRealpath(cwd);
 	let fileSize: number | null = null;
 	let fileExists = false;
@@ -420,7 +423,7 @@ function debugSessionPaths(label: string, cwd: string, jsonlPath: string): void 
 	if (realCwd !== cwd) debug(`${label}: realpath(cwd)=${realCwd} (DIFFERS — symlink-resolved path is what CC SDK uses)`);
 	debug(`${label}: jsonlPath=${jsonlPath}`);
 	debug(`${label}: fileExists=${fileExists}${fileSize != null ? ` size=${fileSize}` : ""}`);
-	debug(`${label}: env.CLAUDE_CONFIG_DIR=${process.env.CLAUDE_CONFIG_DIR ?? "(unset)"} HOME=${process.env.HOME ?? "(unset)"}`);
+	debug(`${label}: CLAUDE_CONFIG_DIR=${claudeDir ?? "(unset)"} HOME=${process.env.HOME ?? "(unset)"}`);
 }
 
 // Two semantic paths:
@@ -454,6 +457,7 @@ function syncSession(
 	cwd: string,
 	customToolNameToSdk?: Map<string, string>,
 	modelId?: string,
+	claudeDir: string | undefined = process.env.CLAUDE_CONFIG_DIR,
 ): SyncResult {
 	const priorMessages = messages.slice(0, -1); // everything before the new user prompt
 
@@ -464,7 +468,7 @@ function syncSession(
 	// pi-side history rewrites such as /compact and session_tree: without it,
 	// missed = [].slice(cursor) can falsely hit REUSE and resume an unrelated
 	// longer CC session. See issue #25.
-	if (session.state && !session.state.needsRebuild && priorMessages.length >= session.state.cursor) {
+	if (session.state && !session.state.needsRebuild && session.state.claudeDir === claudeDir && priorMessages.length >= session.state.cursor) {
 		const missed = priorMessages.slice(session.state.cursor);
 		const trailingAssistantOnly =
 			missed.length === 1 && (missed[0] as { role?: string }).role === "assistant";
@@ -499,31 +503,31 @@ function syncSession(
 	// existing UUID), so prompt-cache UUIDs stay stable for log correlation
 	// and for any tools that key off them. Skipped only when there's a
 	// concurrent writer we shouldn't race — see forceRotate docs above.
-	const preserveId = previousSessionId !== undefined && !session.state?.forceRotate;
+	const preserveId = previousSessionId !== undefined && !session.state?.forceRotate && session.state?.claudeDir === claudeDir;
 	if (preserveId) {
 		// Wipe prior jsonl + companion dir (no-op if nothing to wipe).
-		deleteSession(previousSessionId!, cwd, process.env.CLAUDE_CONFIG_DIR);
+		deleteSession(previousSessionId!, cwd, claudeDir);
 	}
 	const created = createSession({
 		projectPath: cwd,
-		claudeDir: process.env.CLAUDE_CONFIG_DIR,
+		claudeDir,
 		...(preserveId ? { sessionId: previousSessionId } : {}),
 		...(modelId ? { model: modelId } : {}),
 	});
 	convertAndImportMessages(created, priorMessages, customToolNameToSdk);
 	created.save();
-	verifyWrittenSession(created.jsonlPath, created.sessionId, created.messages.length, cwd);
-	session.state = { sessionId: created.sessionId, cursor: priorMessages.length, cwd };
+	verifyWrittenSession(created.jsonlPath, created.sessionId, created.messages.length, cwd, claudeDir);
+	session.state = { sessionId: created.sessionId, cursor: priorMessages.length, cwd, claudeDir };
 	if (previousSessionId === undefined) {
 		debug(`Case 2: first turn with ${priorMessages.length} prior messages → session ${created.sessionId.slice(0, 8)}, ${created.messages.length} records`);
 	} else if (preserveId) {
 		const missedCount = priorMessages.length - previousCursor;
 		debug(`Case 4: ${missedCount} missed messages, ${priorMessages.length} total → rewrote session ${created.sessionId.slice(0, 8)} (same id), ${created.messages.length} records`);
 	} else {
-		debug(`Case 4 post-abort: ${priorMessages.length} total → new session ${created.sessionId.slice(0, 8)} (was ${previousSessionId.slice(0, 8)}, rotated to avoid race with orphan writer), ${created.messages.length} records`);
+		debug(`Case 4 rotate (abort or profile switch): ${priorMessages.length} total → new session ${created.sessionId.slice(0, 8)} (was ${previousSessionId.slice(0, 8)}), ${created.messages.length} records`);
 	}
-	debugSessionPaths(`${created.sessionId.slice(0, 8)}`, cwd, created.jsonlPath);
-	debug(`syncResult: path=rebuild sessionId=${created.sessionId} priors=${priorMessages.length} ${previousSessionId === undefined ? "first" : preserveId ? "preserved" : "rotated-post-abort"}`);
+	debugSessionPaths(`${created.sessionId.slice(0, 8)}`, cwd, created.jsonlPath, claudeDir);
+	debug(`syncResult: path=rebuild sessionId=${created.sessionId} priors=${priorMessages.length} ${previousSessionId === undefined ? "first" : preserveId ? "preserved" : "rotated"}`);
 	return { sessionId: created.sessionId };
 }
 
@@ -1021,7 +1025,10 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 
 	const { mcpTools, customToolNameToSdk, customToolNameToPi } = resolveMcpTools(context, askClaudeToolName);
 	const cwd = options?.cwd ?? process.cwd();
-	const syncResult = syncSession(session, context.messages, cwd, customToolNameToSdk, model.id);
+	const { profile, id: baseModelId } = splitProfile(model.id);
+	const profileEnv = claudeEnv(profile);
+	const claudeDir = profileEnv.CLAUDE_CONFIG_DIR;
+	const syncResult = syncSession(session, context.messages, cwd, customToolNameToSdk, baseModelId, claudeDir);
 	const ownedSession = syncResult.preserveSession ? null : session;
 	const { sessionId: resumeSessionId } = syncResult;
 	let input = lastMsg && promptContent(lastMsg);
@@ -1077,7 +1084,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 	// also autocompact would double-flush the prompt cache and races pi's
 	// threshold with CC's, including CC's anti-thrashing guard (issue #8).
 	// Manual /compact in CC still works (we never invoke it).
-	const childEnv = { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "0", DISABLE_AUTO_COMPACT: "1", MCP_CONNECTION_NONBLOCKING: "0" };
+	const childEnv = { ...profileEnv, ENABLE_CLAUDEAI_MCP_SERVERS: "0", DISABLE_AUTO_COMPACT: "1", MCP_CONNECTION_NONBLOCKING: "0" };
 	const queryOptions: NonNullable<Parameters<typeof query>[0]["options"]> = {
 		cwd,
 		env: childEnv,
@@ -1165,7 +1172,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 			} else if (ownSessionId) {
 				const cursor = queryCtx.cursor;
 				debug(`provider: query done, session=${ownSessionId.slice(0, 8)}, cursor=${cursor}`);
-				session.state = { sessionId: ownSessionId, cursor, cwd };
+				session.state = { sessionId: ownSessionId, cursor, cwd, claudeDir };
 			}
 
 			// --- Replay deferred user messages as continuation queries ---
@@ -1198,7 +1205,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 						ownSessionId = contSid ?? resumeId;
 						if (wasAborted || options?.signal?.aborted) break;
 						if (!syncResult.preserveSession) {
-							session.state = { sessionId: ownSessionId, cursor: queryCtx.cursor, cwd };
+							session.state = { sessionId: ownSessionId, cursor: queryCtx.cursor, cwd, claudeDir };
 						}
 					} finally {
 						contQuery.close();
@@ -1207,7 +1214,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 			} finally {
 				activeQuery = sdkQuery;
 				if (syncResult.preserveSession && ownSessionId && ownSessionId !== session.state?.sessionId) {
-					deleteSession(ownSessionId, cwd, process.env.CLAUDE_CONFIG_DIR);
+					deleteSession(ownSessionId, cwd, claudeDir);
 					debug(`provider: deleted ephemeral session ${ownSessionId.slice(0, 8)} to preserve session`);
 				}
 			}
@@ -1264,10 +1271,11 @@ async function promptAndWait(
 	},
 ): Promise<{ responseText: string; stopReason: string }> {
 	const cwd = process.cwd();
-	const requestedModel = options?.model ?? "opus";
+	const { profile = loadCcs().defaultProfile, id: requestedModel } = splitProfile(options?.model ?? "opus");
 	const model = resolveModel(requestedModel);
 	const modelId = model?.id ?? requestedModel;
 	const cliModel = model ? claudeCodeModelId(model, longContextSettings) : modelId;
+	const profileEnv = claudeEnv(profile);
 
 	// Session resume for shared mode — sync pi's context into the agent's
 	// bridge session. AskClaude only runs while another provider is active, so
@@ -1280,7 +1288,7 @@ async function promptAndWait(
 	let resumeSessionId: string | null = null;
 	if (!options?.isolated && options?.context?.length) {
 		const contextWithPrompt = [...options.context, { role: "user" as const, content: prompt, timestamp: Date.now() }];
-		const sync = syncSession(bridgeSession(options.sessionId), contextWithPrompt as Context["messages"], cwd, undefined, modelId);
+		const sync = syncSession(bridgeSession(options.sessionId), contextWithPrompt as Context["messages"], cwd, undefined, modelId, profileEnv.CLAUDE_CONFIG_DIR);
 		resumeSessionId = sync.sessionId;
 	}
 
@@ -1311,7 +1319,7 @@ async function promptAndWait(
 		prompt,
 		options: {
 			cwd,
-			env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "0", DISABLE_AUTO_COMPACT: "1" },
+			env: { ...profileEnv, ENABLE_CLAUDEAI_MCP_SERVERS: "0", DISABLE_AUTO_COMPACT: "1" },
 			permissionMode: "bypassPermissions",
 			...(disallowedTools.length ? { disallowedTools } : {}),
 			...(effort ? { effort } : {}),
@@ -1434,7 +1442,10 @@ export default function (pi: ExtensionAPI) {
 		longContextExtraUsage: providerSettings.longContextExtraUsage ?? false,
 		contextWindow,
 	};
-	const registeredModels = buildVariantModels(MODELS, longContextSettings);
+	const variants = buildVariantModels(MODELS, longContextSettings);
+	const ccs = loadCcs();
+	const registeredModels = ccs.profiles.length === 0 ? variants : ccs.profiles.flatMap(profile =>
+		variants.map(model => ({ ...model, id: `${profile}/${model.id}`, name: `${model.name} [${profile}]` })));
 
 	// OMP closes BridgeSession entries itself on new, switched, fresh and
 	// disposed sessions. Main shutdown (including /reload) also drops entries
@@ -1552,7 +1563,8 @@ export default function (pi: ExtensionAPI) {
 		const askClaudeParams = z.object({
 			prompt: z.string().describe("The question or task for Claude Code. By default Claude sees the full conversation history. Don't research up front, let Claude explore."),
 			mode: z.enum(modeValues).describe(modeDesc).optional(),
-			model: z.string().describe('Claude model (e.g. "opus", "sonnet", "haiku", or full ID). Defaults to "opus".').optional(),
+			model: z.string().describe('Claude model (e.g. "opus", "sonnet", "haiku", or full ID). Defaults to "opus".' +
+				(ccs.profiles.length ? ` Prefix a ccs account as "<profile>/opus"; profiles: ${ccs.profiles.join(", ")}.` : "")).optional(),
 			thinking: z.enum(["off", "minimal", "low", "medium", "high", "xhigh"]).describe("Thinking effort level. Omit to use Claude Code's default.").optional(),
 			isolated: z.boolean().describe("When true, Claude sees only this prompt (clean session). When false (default), Claude sees the full conversation history.").optional(),
 		});

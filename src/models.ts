@@ -1,19 +1,32 @@
 import type { Effort, Model } from "@oh-my-pi/pi-ai";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
+import { splitProfile } from "./ccs.js";
 
 // Canonical selection + display order for the model picker.
 // `resolveModel` returns the first partial match, so `opus` resolves to the first-listed opus entry.
 // Extracted from index.ts so tests can import without activating the extension.
 
-export const MODEL_IDS_IN_ORDER = ["claude-fable-5-1", "claude-fable-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"];
+export const MODEL_IDS_IN_ORDER = ["claude-fable-5-1", "claude-fable-5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"];
 
 type CatalogModel = Pick<Model, "id" | "name" | "reasoning" | "input" | "contextWindow" | "maxTokens" | "thinking">;
+
+// OMP catalogs before 19.8.7 lack these models; borrow the predecessor's metadata.
+const CATALOG_FALLBACKS: Record<string, { from: string; name: string }> = {
+	"claude-opus-5-6": { from: "claude-opus-5-5", name: "Claude Opus 5.6" },
+	"claude-sonnet-5-6": { from: "claude-sonnet-5-5", name: "Claude Sonnet 5.6" },
+};
 
 // Project the bundled catalog to the fields OMP's registerProvider expects,
 // in picker order. Context-dependent labels are applied separately.
 export function buildModels(piAiModels: readonly CatalogModel[]) {
 	return MODEL_IDS_IN_ORDER
-		.map((id) => piAiModels.find((m) => m.id === id))
+		.map((id) => {
+			const model = piAiModels.find((m) => m.id === id);
+			const fallback = CATALOG_FALLBACKS[id];
+			if (model || !fallback) return model;
+			const base = piAiModels.find((m) => m.id === fallback.from);
+			return base && { ...base, id, name: fallback.name };
+		})
 		.filter((m) => m != null)
 		.map(({ id, name, reasoning, input, contextWindow, maxTokens, thinking }) => {
 			// Sonnet's Claude Code max tier is exposed as xhigh in the bridge.
@@ -63,7 +76,7 @@ const TWO_HUNDRED_K_CONTEXT = 200_000;
 const ONE_M_CONTEXT = 1_000_000;
 
 // Measured Claude Agent SDK subscription/OAuth behavior. Do not infer this from
-// pi-ai's advertised contextWindow: bare Opus 4.7 serves 1M, bare Opus 4.8 does
+// pi-ai's advertised contextWindow: bare Opus 4.7 and 5.6 serve 1M, bare Opus 4.8 does
 // not, bare Fable 5 serves 200K while claude-fable-5[1m] serves 1M, and [1m]
 // entitlement differs by model. Only explicit suffixes require an exact window.
 export function resolveClaudeCodeRuntimeModel(modelId: string, settings: LongContextSettings): ClaudeCodeRuntimeModel {
@@ -76,10 +89,14 @@ function resolveAutoRuntimeModel(modelId: string, settings: LongContextSettings)
 	switch (modelId) {
 		case "claude-fable-5-1":
 			return { cliModelId: "claude-fable-5-1", contextWindow: TWO_HUNDRED_K_CONTEXT };
+		case "claude-opus-5-6":
+			return { cliModelId: "claude-opus-5-6", contextWindow: ONE_M_CONTEXT };
 		case "claude-opus-5-5":
 			return { cliModelId: "claude-opus-5-5[1m]", contextWindow: ONE_M_CONTEXT };
 		case "claude-opus-5":
 			return { cliModelId: "claude-opus-5[1m]", contextWindow: ONE_M_CONTEXT };
+		case "claude-sonnet-5-6":
+			return { cliModelId: "claude-sonnet-5-6", contextWindow: ONE_M_CONTEXT };
 		case "claude-sonnet-5-5":
 			return { cliModelId: "claude-sonnet-5-5[1m]", contextWindow: ONE_M_CONTEXT };
 		case "claude-haiku-5-5":
@@ -116,10 +133,14 @@ function resolveForcedOneMRuntimeModel(modelId: string): ClaudeCodeRuntimeModel 
 	switch (modelId) {
 		case "claude-fable-5-1":
 			return { cliModelId: "claude-fable-5-1[1m]", contextWindow: ONE_M_CONTEXT };
+		case "claude-opus-5-6":
+			return { cliModelId: "claude-opus-5-6", contextWindow: ONE_M_CONTEXT };
 		case "claude-opus-5-5":
 			return { cliModelId: "claude-opus-5-5[1m]", contextWindow: ONE_M_CONTEXT };
 		case "claude-opus-5":
 			return { cliModelId: "claude-opus-5[1m]", contextWindow: ONE_M_CONTEXT };
+		case "claude-sonnet-5-6":
+			return { cliModelId: "claude-sonnet-5-6", contextWindow: ONE_M_CONTEXT };
 		case "claude-sonnet-5-5":
 			return { cliModelId: "claude-sonnet-5-5[1m]", contextWindow: ONE_M_CONTEXT };
 		case "claude-haiku-5-5":
@@ -158,6 +179,8 @@ function resolveForcedTwoHundredKRuntimeModel(modelId: string): ClaudeCodeRuntim
 			return { cliModelId: "claude-haiku-5-5", contextWindow: TWO_HUNDRED_K_CONTEXT };
 		case "claude-opus-4-8":
 			return { cliModelId: "claude-opus-4-8", contextWindow: TWO_HUNDRED_K_CONTEXT };
+		case "claude-opus-5-6":
+		case "claude-sonnet-5-6":
 		case "claude-opus-4-7":
 			return null;
 		case "claude-opus-4-6":
@@ -180,7 +203,8 @@ function resolveForcedTwoHundredKRuntimeModel(modelId: string): ClaudeCodeRuntim
 // encodes. Variant ids carry a "-1m"/"-200k" suffix (see buildVariantModels); the
 // unsuffixed id maps to the config default. Base ids never end in those suffixes,
 // so the split is unambiguous.
-export function parseVariantId(id: string): { baseId: string; forced?: "1m" | "200k" } {
+export function parseVariantId(modelId: string): { baseId: string; forced?: "1m" | "200k" } {
+	const { id } = splitProfile(modelId);
 	if (id.endsWith("-1m")) return { baseId: id.slice(0, -3), forced: "1m" };
 	if (id.endsWith("-200k")) return { baseId: id.slice(0, -5), forced: "200k" };
 	return { baseId: id };

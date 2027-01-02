@@ -16,8 +16,8 @@ test("each provider sessionId owns its Claude Code session", () => {
 	assert.equal(bridgeSession("main", mainStates), main);
 	assert.notEqual(side, main);
 	assert.notEqual(child, main);
-	assert.deepEqual([...mainStates.keys()], ["claude-bridge:main", "claude-bridge:main:side:1"]);
-	assert.deepEqual([...childStates.keys()], ["claude-bridge:child"]);
+	assert.deepEqual([...mainStates.keys()], ["claude-code-bridge:main", "claude-code-bridge:main:side:1"]);
+	assert.deepEqual([...childStates.keys()], ["claude-code-bridge:child"]);
 
 	main.state = { sessionId: "cc-main", cursor: 6, cwd: "/repo" };
 	child.state = { sessionId: "cc-child", cursor: 2, cwd: "/repo" };
@@ -37,7 +37,7 @@ test("releasing a side request drops only its own entry", () => {
 	// OMP calls the hook on every entry with the finished side request's id.
 	for (const state of states.values()) state.releaseSession?.("main:side:1");
 
-	assert.deepEqual([...states.keys()], ["claude-bridge:main"]);
+	assert.deepEqual([...states.keys()], ["claude-code-bridge:main"]);
 	assert.deepEqual([...bridgeSessions.keys()], ["main"]);
 	assert.equal(side.state, null);
 	assert.equal(bridgeSession("main", states), main);

@@ -6,7 +6,7 @@ import type { Base64ImageSource, ContentBlockParam } from "@anthropic-ai/sdk/res
 import type { Message as SessionMessage } from "cc-session-io";
 import { pascalCase } from "change-case";
 
-export const PROVIDER_ID = "claude-bridge";
+export const PROVIDER_ID = "claude-code-bridge";
 
 export const PI_TO_SDK_TOOL_NAME: Record<string, string> = {
 	read: "Read", write: "Write", edit: "Edit", bash: "Bash",

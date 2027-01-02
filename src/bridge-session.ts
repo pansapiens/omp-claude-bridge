@@ -9,6 +9,9 @@ export interface SessionState {
 	sessionId: string;
 	cursor: number;
 	cwd: string;
+	// CLAUDE_CONFIG_DIR holding the session file. A ccs profile switch changes
+	// it, and the session cannot be resumed from another profile's directory.
+	claudeDir?: string;
 	// Force the next syncSession call down the REBUILD path. Set when
 	// pi has mutated its messages array out from under us (compact, tree
 	// navigation) or after an abort left the JSONL in an indeterminate state.
